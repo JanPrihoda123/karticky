@@ -430,6 +430,7 @@ h2 { font-size: 1.125rem; }
 .direction-row { display: flex; align-items: center; justify-content: center; gap: 10px; margin-top: 14px; }
 
 .mastered-btn { margin-top: 12px; }
+.import-deck { margin-top: 8px; }
 .page-head + .mastered-btn { margin: -4px 0 16px; }
 
 .progress {

@@ -24,6 +24,8 @@
     text: '<path d="M5 7V5h14v2M12 5v14M9 19h6"/>',
     shuffle: '<path d="M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/>',
     edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/>',
+    share: '<path d="M12 15V3M8 7l4-4 4 4"/><path d="M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/>',
+    download: '<path d="M12 3v12M8 11l4 4 4-4"/><path d="M5 17v2a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-2"/>',
   };
 
   function icon(name) {
@@ -322,6 +324,10 @@
         <input name="name" maxlength="40" placeholder="Nová sada, např. Angličtina" required autocomplete="off">
         <button class="btn btn-primary" type="submit">Vytvořit</button>
       </form>
+      <label class="btn btn-ghost btn-block import-deck">
+        ${icon('download')}<span>Přidat sdílenou sadu ze souboru</span>
+        <input type="file" id="import-deck" accept=".json,application/json,text/plain" hidden>
+      </label>
 
       <section class="settings-section" id="reminders"></section>
 
@@ -348,6 +354,16 @@
     document.getElementById('export').addEventListener('click', exportBackup);
     document.getElementById('import').addEventListener('change', (e) => {
       if (e.target.files[0]) importBackup(e.target.files[0]);
+      e.target.value = '';
+    });
+    document.getElementById('import-deck').addEventListener('change', async (e) => {
+      const file = e.target.files[0];
+      e.target.value = '';
+      if (!file) return;
+      const data = await readJsonFile(file);
+      if (data && data.app === 'karticky' && data.kind === 'deck') importSharedDeck(data);
+      else if (data && data.app === 'karticky') toast('Tohle je celá záloha. Použijte „Obnovit ze zálohy“ dole.');
+      else toast('Soubor není sdílená sada Kartiček.');
     });
   }
 
@@ -399,6 +415,13 @@
       ${s.mastered ? `<a class="btn btn-ghost btn-block mastered-btn" href="#/deck/${deckId}/mastered">${icon('check')}<span>Opakovat naučené (${s.mastered})</span></a>` : ''}
 
       <section class="settings-section">
+        <h2>Sdílet sadu</h2>
+        <p class="muted small">Pošlete sadu spolužákům, třeba přes Messenger. Dostanou jen karty, bez vašeho postupu, a začnou v Boxu 1.</p>
+        <button class="btn btn-primary" id="share-deck" ${cards.length ? '' : 'disabled'}>${icon('share')}<span>Připravit soubor</span></button>
+        <p class="muted small" id="share-note" hidden></p>
+      </section>
+
+      <section class="settings-section">
         <h2>Upravit sadu</h2>
         <form class="inline-form" id="rename">
           <input name="name" maxlength="40" value="${esc(deck.name)}" required autocomplete="off" aria-label="Název sady">
@@ -406,6 +429,35 @@
         </form>
         <button class="btn btn-ghost btn-danger btn-sm" id="delete-deck">${icon('trash')}<span>Smazat sadu</span></button>
       </section>`;
+
+    // Two taps: building the file is async, and iOS only opens the share sheet
+    // straight from a tap, so the second tap shares the prepared file.
+    const shareBtn = document.getElementById('share-deck');
+    let prepared = null;
+    shareBtn.addEventListener('click', async () => {
+      if (prepared) {
+        shareFile(prepared, deck.name);
+        return;
+      }
+      shareBtn.disabled = true;
+      shareBtn.querySelector('span').textContent = 'Připravuji…';
+      try {
+        prepared = await buildDeckFile(deck);
+      } catch (err) {
+        showError(err.message || err);
+        shareBtn.querySelector('span').textContent = 'Připravit soubor';
+        shareBtn.disabled = false;
+        return;
+      }
+      const mb = prepared.size / (1024 * 1024);
+      shareBtn.querySelector('span').textContent = `Odeslat soubor (${mb < 0.1 ? '< 0,1' : mb.toFixed(1).replace('.', ',')} MB)`;
+      shareBtn.disabled = false;
+      if (mb > 25) {
+        const note = document.getElementById('share-note');
+        note.textContent = 'Soubor je větší než 25 MB. Messenger tak velké soubory nepošle, zkuste sadu rozdělit na menší.';
+        note.hidden = false;
+      }
+    });
 
     app.querySelectorAll('[data-reverse]').forEach((btn) => {
       btn.addEventListener('click', async () => {
@@ -909,7 +961,109 @@
     });
   }
 
-  // ---- Backup ----
+  // ---- Files: backup and shared decks ----
+
+  function downloadFile(file) {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(file);
+    a.download = file.name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+
+  // Opens the phone's share sheet (Messenger, WhatsApp, …); falls back to a download.
+  async function shareFile(file, title) {
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      try {
+        await navigator.share({ files: [file], title });
+        return;
+      } catch (err) {
+        if (err.name === 'AbortError') return; // the user closed the share sheet
+      }
+    }
+    downloadFile(file);
+  }
+
+  async function readJsonFile(file) {
+    try {
+      return JSON.parse(await file.text());
+    } catch {
+      return null;
+    }
+  }
+
+  function fileSlug(name) {
+    return name.normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^\w-]+/g, '-').replace(/^-+|-+$/g, '').toLowerCase() || 'sada';
+  }
+
+  // A shared deck carries only the card content, so recipients start from box 1.
+  async function buildDeckFile(deck) {
+    const cards = (await DB.byDeck(deck.id)).sort((a, b) => (a.createdAt < b.createdAt ? -1 : 1));
+    const shared = await Promise.all(cards.map(async (c) => ({
+      frontText: c.frontText || null,
+      backText: c.backText || null,
+      front: c.front ? await Img.toDataURL(c.front) : null,
+      back: c.back ? await Img.toDataURL(c.back) : null,
+    })));
+    const json = JSON.stringify({
+      app: 'karticky',
+      kind: 'deck',
+      version: 1,
+      deck: { name: deck.name, reverse: Boolean(deck.reverse) },
+      cards: shared,
+    });
+    return new File([json], `karticky-${fileSlug(deck.name)}.json`, { type: 'application/json' });
+  }
+
+  // The file comes from someone else, so take only well-formed fields.
+  async function importSharedDeck(data) {
+    const text = (v) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 500) : null);
+    const image = (v) => (typeof v === 'string' && v.startsWith('data:image/') ? v : null);
+    const valid = (Array.isArray(data.cards) ? data.cards : []).slice(0, 5000)
+      .map((c) => ({
+        front: image(c && c.front),
+        frontText: text(c && c.frontText),
+        back: image(c && c.back),
+        backText: text(c && c.backText),
+      }))
+      .filter((c) => (c.front || c.frontText) && (c.back || c.backText));
+    if (!valid.length) {
+      toast('V souboru nejsou žádné karty.');
+      return;
+    }
+
+    const name = (text(data.deck && data.deck.name) || 'Sdílená sada').slice(0, 40);
+    const n = valid.length;
+    if (!confirm(`Přidat sadu „${name}“ (${n} ${cardsWord(n)})? Všechny karty začnou v Boxu 1.`)) return;
+
+    const decks = await DB.decks();
+    const deck = {
+      id: newId(),
+      name,
+      color: decks.length % DECK_COLORS.length,
+      createdAt: new Date().toISOString(),
+      reverse: Boolean(data.deck && data.deck.reverse),
+    };
+    let cards;
+    try {
+      cards = valid.map((c) => ({
+        ...createCard(newId(), {
+          front: c.front ? Img.fromDataURL(c.front) : null,
+          frontText: c.frontText,
+          back: c.back ? Img.fromDataURL(c.back) : null,
+          backText: c.backText,
+        }),
+        deckId: deck.id,
+      }));
+    } catch {
+      toast('Soubor je poškozený, nepodařilo se ho načíst.');
+      return;
+    }
+    await DB.importAll([deck], cards);
+    toast(`Sada „${name}“ přidána`);
+    location.hash = `#/deck/${deck.id}`;
+  }
 
   async function exportBackup() {
     const [decks, cards] = await Promise.all([DB.decks(), DB.all()]);
@@ -919,19 +1073,15 @@
       back: c.back ? await Img.toDataURL(c.back) : null,
     })));
     const json = JSON.stringify({ app: 'karticky', version: 2, exportedAt: new Date().toISOString(), decks, cards: serialized });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
-    a.download = `karticky-zaloha-${dayKey()}.json`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    downloadFile(new File([json], `karticky-zaloha-${dayKey()}.json`, { type: 'application/json' }));
   }
 
   async function importBackup(file) {
-    let data;
-    try {
-      data = JSON.parse(await file.text());
-    } catch {
-      data = null;
+    const data = await readJsonFile(file);
+    // A shared deck picked here by mistake still gets added as a new deck.
+    if (data && data.app === 'karticky' && data.kind === 'deck') {
+      await importSharedDeck(data);
+      return;
     }
     if (!data || data.app !== 'karticky' || !Array.isArray(data.cards)) {
       toast('Soubor není platná záloha Kartiček.');
