@@ -17,14 +17,23 @@
   // Box 6 (mastered) is never scheduled; it only leaves via an explicit reset.
   const BOX_INTERVAL_DAYS = { 1: 0, 2: 1, 3: 5, 4: 7, 5: 14, 6: null };
 
+  // The study day changes at this hour, so reviewing after midnight still
+  // counts for the previous day.
+  const DAY_START_HOUR = 4;
+
   function pad(n) {
     return String(n).padStart(2, '0');
   }
 
-  // Due dates are local calendar days ("YYYY-MM-DD"), so a review late in the
-  // evening still counts for that day and string comparison orders them.
-  function dayKey(date = new Date()) {
+  // Days are "YYYY-MM-DD" strings, so string comparison orders them.
+  function formatDay(date) {
     return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+  }
+
+  // The study day a moment belongs to, in local time.
+  function dayKey(now = new Date()) {
+    const dayOffset = now.getHours() < DAY_START_HOUR ? -1 : 0;
+    return formatDay(new Date(now.getFullYear(), now.getMonth(), now.getDate() + dayOffset));
   }
 
   function parseDay(key) {
@@ -35,7 +44,7 @@
   function addDays(key, days) {
     const date = parseDay(key);
     date.setDate(date.getDate() + days);
-    return dayKey(date);
+    return formatDay(date);
   }
 
   // Rounded because DST days are 23 or 25 hours long.

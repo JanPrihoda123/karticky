@@ -37,7 +37,7 @@ Two IndexedDB stores (schema version 2). Upgrading from version 1 moves existing
   box: 1..6,
   createdAt: ISO timestamp,
   lastReviewedAt: ISO timestamp | null,
-  nextReviewDate: "YYYY-MM-DD" | null,   // local calendar day; null in box 6
+  nextReviewDate: "YYYY-MM-DD" | null,   // local study day; null in box 6
   reviews: number,
   lapses: number             // number of fails
 }
@@ -54,7 +54,7 @@ Two IndexedDB stores (schema version 2). Upgrading from version 1 moves existing
 | 5 | 14 days | → Box 6 | → Box 1 |
 | 6 (Naučené) | never scheduled | stays in Box 6 | → Box 1 |
 
-Due dates are local calendar days, so anything due "today" can be reviewed at any time that day. Cards failed during a session come back at the end of the same session.
+Due dates are local study days that run from 4:00 to 4:00 (`DAY_START_HOUR` in `js/scheduler.js`), so anything due "today" can be reviewed until 4 a.m. the next morning. Cards failed during a session come back at the end of the same session.
 
 - **Order:** daily review goes from the highest box down (5 → 1). A shuffle button reorders the rest of the session.
 - **Missed reviews:** a card in Box 2–5 that isn't reviewed on its due day drops back to Box 1 the next time the app opens.
