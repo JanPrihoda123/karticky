@@ -55,8 +55,8 @@
 
   function dueText(card) {
     if (card.box === MASTERED_BOX) return 'Naučeno';
+    if (isDue(card)) return 'Dnes';
     const diff = daysBetween(dayKey(), card.nextReviewDate);
-    if (diff <= 0) return 'Dnes';
     if (diff === 1) return 'Zítra';
     return `Za ${diff} ${plural(diff, 'den', 'dny', 'dní')}`;
   }
@@ -1134,9 +1134,11 @@
   async function applyOverdue() {
     const today = dayKey();
     if (overdueCheckedOn === today) return;
-    const dropped = (await DB.all()).map((c) => Leitner.settleOverdue(c)).filter(Boolean);
+    const cards = await DB.all();
+    const realigned = cards.map((c) => Leitner.realignDate(c)).filter(Boolean);
+    const dropped = cards.map((c) => Leitner.settleOverdue(c)).filter(Boolean);
+    if (realigned.length || dropped.length) await DB.importAll([], [...realigned, ...dropped]);
     if (dropped.length) {
-      await DB.importAll([], dropped);
       const n = dropped.length;
       toast(`${n} ${cardsWord(n)} ${plural(n, 'spadla', 'spadly', 'spadlo')} zpět do Boxu 1, protože ${plural(n, 'nebyla zopakovaná', 'nebyly zopakované', 'nebylo zopakováno')} včas.`);
     }

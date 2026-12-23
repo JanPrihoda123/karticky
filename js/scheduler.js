@@ -84,10 +84,27 @@
     };
   }
 
+  // Box 1 is always due, whatever date the card carries.
   function isDue(card, now = new Date()) {
+    if (card.box === 1) return true;
     return card.box !== MASTERED_BOX
       && card.nextReviewDate != null
       && card.nextReviewDate <= dayKey(now);
+  }
+
+  // Cards reviewed between midnight and DAY_START_HOUR before the study day existed
+  // were dated from the calendar day, one day too late. Returns the corrected card,
+  // or null if nothing changes. Never moves a due date into the past, because the
+  // card would then count as missed.
+  function realignDate(card, now = new Date()) {
+    const today = dayKey(now);
+    if (card.box === 1) {
+      return card.nextReviewDate > today ? { ...card, nextReviewDate: today } : null;
+    }
+    if (card.box >= MASTERED_BOX || !card.lastReviewedAt || !card.nextReviewDate) return null;
+    const expected = addDays(dayKey(new Date(card.lastReviewedAt)), BOX_INTERVAL_DAYS[card.box]);
+    if (card.nextReviewDate !== addDays(expected, 1) || expected < today) return null;
+    return { ...card, nextReviewDate: expected };
   }
 
   // A card in box 2–5 that wasn't reviewed on its due day falls back to box 1
@@ -118,6 +135,7 @@
     createCard,
     evaluate,
     isDue,
+    realignDate,
     settleOverdue,
     compareCards,
   };
